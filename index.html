@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Super Geladeira</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+html, body {
+  margin: 0;
+  padding: 0;
+  background: black;
+  overflow: hidden;
+}
+canvas {
+  display: block;
+  image-rendering: pixelated;
+}
+button {
+  font-family: monospace;
+}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<script>
+/* ================= SETUP ================= */
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener("resize", resize);
+
+/* ================= ESTADOS ================= */
+let state = "boot"; // boot, menu, game
+let bootTimer = 180;
+
+/* ================= MENU ================= */
+const menuButtons = [
+  { text: "COMEÇAR", y: 0, action: () => startGame() },
+  { text: "CRÉDITOS", y: 0, action: () => alert("Feito completamente pelo Endministrador") },
+  { text: "SAIR", y: 0, action: () => window.close() }
+];
+
+/* ================= JOGO ================= */
+const groundY = canvas.height * 0.75;
+const gravity = 0.6;
+const levelLength = 20000;
+
+let cameraX = 0;
+
+/* ===== PLAYER ===== */
+const player = {
+  x: 100,
+  y: groundY - 40,
+  w: 40,
+  h: 40,
+  vx: 0,
+  vy: 0,
+  speed: 3,
+  jumps: 0,
+  maxJumps: 2,
+  life: 3,
+  maxLife: 3,
+  invincible: false
+};
+
+/* ===== CONTROLES ===== */
+let analog = { active: false, dx: 0 };
+let jumpPressed = false;
+let shootPressed = false;
+
+/* ===== TIROS ===== */
+let bullets = [];
+
+/* ===== INIMIGOS ===== */
+let enemies = [];
+
+/* ===== MEDKITS ===== */
+let medkits = [];
+
+/* ===== CHECKPOINTS ===== */
+let checkpoints = [];
+let checkpoint = { x: 100, y: player.y, life: 3 };
+let checkpointMessage = { active: false, timer: 0 };
+
+/* ===== BANDEIRA FINAL ===== */
+const finalFlag = { x: levelLength - 300, w: 200, h: canvas.height * 0.7 };
+
+/* ================= SAVE ================= */
+function saveGame() {
+  localStorage.setItem("superGeladeiraSave", JSON.stringify({
+    x: checkpoint.x,
+    y: checkpoint.y,
+    life: checkpoint.life
+  }));
+}
+function loadGame() {
+  const save = localStorage.getItem("superGeladeiraSave");
+  if (save) {
+    const d = JSON.parse(save);
+    player.x = d.x;
+    player.y = d.y;
+    player.life = d.life;
+    checkpoint = d;
+  }
+}
+
+/* ================= INICIAR ================= */
+function startGame() {
+  state = "game";
+  loadGame();
+  generateLevel();
+}
+
+/* ================= LEVEL ================= */
+function generateLevel() {
+  enemies = [];
+  medkits = [];
+  checkpoints = [];
+
+  for (let x = 600; x < levelLength; x += 400) {
+    enemies.push({ x, y: groundY - 30, w: 30, h: 30, alive: true });
+  }
+  for (let x = 2000; x < levelLength; x += 2500) {
+    checkpoints.push({ x, y: groundY - 80, active: false });
+  }
+}
+
+/* ================= DANO ================= */
+function takeDamage() {
+  if (player.invincible) return;
+  player.life--;
+  player.invincible = true;
+  setTimeout(() => player.invincible = false, 1000);
+  if (player.life <= 0) respawn();
+}
+
+function respawn() {
+  player.x = checkpoint.x;
+  player.y = checkpoint.y;
+  player.life = checkpoint.life;
+}
+
+/* ================= LOOP ================= */
+function update() {
+  if (state === "boot") {
+    bootTimer--;
+    if (bootTimer <= 0) state = "menu";
+    return;
+  }
+
+  if (state === "menu") return;
+
+  // Movimento
+  player.vx = analog.dx * player.speed;
+  player.vy += gravity;
+  player.x += player.vx;
+  player.y += player.vy;
+
+  if (player.y + player.h >= groundY) {
+    player.y = groundY - player.h;
+    player.vy = 0;
+    player.jumps = 0;
+  }
+
+  // Pulo
+  if (jumpPressed && player.jumps < player.maxJumps) {
+    player.vy = -10;
+    player.jumps++;
+    jumpPressed = false;
+  }
+
+  // Tiro
+  if (shootPressed) {
+    bullets.push({ x: player.x + player.w, y: player.y + 20, vx: 6 });
+    shootPressed = false;
+  }
+
+  // Bullets
+  bullets.forEach(b => b.x += b.vx);
+
+  // Inimigos
+  enemies.forEach(e => {
+    if (!e.alive) return;
+
+    // Colisão player
+    if (
+      player.x < e.x + e.w &&
+      player.x + player.w > e.x &&
+      player.y < e.y + e.h &&
+      player.y + player.h > e.y
+    ) takeDamage();
+
+    // Colisão bala
+    bullets.forEach(b => {
+      if (
+        b.x < e.x + e.w &&
+        b.x + 6 > e.x &&
+        b.y < e.y + e.h &&
+        b.y + 6 > e.y
+      ) e.alive = false;
+    });
+  });
+
+  // Checkpoints
+  checkpoints.forEach(c => {
+    if (!c.active &&
+        player.x < c.x + 40 &&
+        player.x + player.w > c.x &&
+        player.y < c.y + 80) {
+      c.active = true;
+      checkpoint = { x: c.x, y: c.y - player.h, life: player.life };
+      saveGame();
+      checkpointMessage.active = true;
+      checkpointMessage.timer = 120;
+    }
+  });
+
+  cameraX = Math.max(0, player.x - canvas.width / 2);
+}
+
+function draw() {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  if (state === "boot") {
+    ctx.fillStyle = "black";
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    return;
+  }
+
+  if (state === "menu") {
+    ctx.fillStyle = "#6aa9c9";
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle = "white";
+    ctx.font = "bold 48px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("SUPER GELADEIRA", canvas.width/2, 100);
+
+    menuButtons.forEach((b,i)=>{
+      b.y = 200 + i*80;
+      ctx.fillStyle = "#222";
+      ctx.fillRect(canvas.width/2-120, b.y-40, 240, 50);
+      ctx.fillStyle = "white";
+      ctx.fillText(b.text, canvas.width/2, b.y);
+    });
+    return;
+  }
+
+  // Fundo
+  ctx.fillStyle = "#5aa";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // Chão
+  ctx.fillStyle = "#3a2";
+  ctx.fillRect(-cameraX, groundY, levelLength, canvas.height);
+
+  // Player
+  ctx.fillStyle = "white";
+  ctx.fillRect(player.x - cameraX, player.y, player.w, player.h);
+
+  // Inimigos
+  ctx.fillStyle = "green";
+  enemies.forEach(e=>{
+    if(e.alive) ctx.fillRect(e.x-cameraX, e.y, e.w, e.h);
+  });
+
+  // Balas
+  ctx.fillStyle = "#aef";
+  bullets.forEach(b=>{
+    ctx.fillRect(b.x-cameraX, b.y, 6,6);
+  });
+
+  // Checkpoints
+  checkpoints.forEach(c=>{
+    ctx.fillStyle = c.active ? "#0ff" : "#fff";
+    ctx.fillRect(c.x-cameraX, c.y, 40, 20);
+  });
+
+  // Aviso
+  if (checkpointMessage.active) {
+    ctx.fillStyle = "black";
+    ctx.fillRect(canvas.width/2-160, 30, 320, 40);
+    ctx.fillStyle = "white";
+    ctx.fillText("CHECKPOINT ALCANÇADO", canvas.width/2, 58);
+    checkpointMessage.timer--;
+    if (checkpointMessage.timer <= 0) checkpointMessage.active = false;
+  }
+}
+
+/* ================= INPUT ================= */
+canvas.addEventListener("touchstart", e=>{
+  const t = e.touches[0];
+  if (state === "menu") {
+    menuButtons.forEach(b=>{
+      if (t.clientY > b.y-40 && t.clientY < b.y+10) b.action();
+    });
+  } else {
+    if (t.clientX < canvas.width/3) analog.dx = 1;
+    else if (t.clientX > canvas.width*0.7) shootPressed = true;
+    else jumpPressed = true;
+  }
+});
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+loop();
+
+</script>
+</body>
+</html>
